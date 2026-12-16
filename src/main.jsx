@@ -3,6 +3,7 @@
 // What to look for in this file:
 //   1. Reading the client-side ID          -> clientSideId
 //   2. Starting the SDK with a context     -> createLDReactProvider()
+//      (and asking for evaluation reasons)
 //   3. Giving every component the client   -> <LDProvider>
 //
 // The store itself is in App.jsx. buildContext() is in data.js.
@@ -29,7 +30,11 @@ if (!clientSideId) {
     // Start the SDK. It opens a streaming connection to LaunchDarkly, and
     // waits up to 5 seconds for the first set of flag values. The first
     // shopper (Guest) is the context it starts with.
+    //
+    // withReasons asks LaunchDarkly to also send the reason for each flag
+    // value. The SDK leaves reasons out unless you ask.
     const LDProvider = createLDReactProvider(clientSideId, buildContext(SHOPPERS[0]), {
+        ldOptions: { withReasons: true },
         startOptions: { timeout: 5 },
     });
 

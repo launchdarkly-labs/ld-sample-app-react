@@ -4,6 +4,8 @@
 //   1. Reading flag values with hooks      -> Announcement, App
 //   2. Switching to a different context    -> switchShopper()
 //   3. Listening for flag changes          -> the useEffect() in App
+//   4. Finding out why a flag has its value -> FlagTable, describeReason()
+//   5. Sending a custom event              -> addToCart()
 //
 // The SDK is started in main.jsx. The shoppers, the products and
 // buildContext() are in data.js.
@@ -11,9 +13,11 @@
 import { useEffect, useRef, useState } from 'react';
 import {
     useBoolVariation,
+    useBoolVariationDetail,
     useInitializationStatus,
     useLDClient,
     useStringVariation,
+    useStringVariationDetail,
 } from '@launchdarkly/react-sdk';
 import { ANNOUNCEMENTS, PRODUCTS, SHOPPERS, buildContext } from './data.js';
 
@@ -21,6 +25,7 @@ export default function App() {
     const [shopper, setShopper] = useState(SHOPPERS[0]);
     const [switching, setSwitching] = useState(false);
     const [changeLog, setChangeLog] = useState([]);
+    const [eventLog, setEventLog] = useState([]);
     const select = useRef(null);
 
     // The LaunchDarkly client, for the things that hooks do not cover.
@@ -105,6 +110,17 @@ export default function App() {
         setSwitching(false);
     }
 
+    // --- Custom event: add-to-cart ------------------------------------------
+    // track() sends a custom event to LaunchDarkly for the current context.
+    // The first argument is the event key. The second is any data you want
+    // to send with the event.
+    function addToCart(product) {
+        ldClient.track('add-to-cart', { product: product.name });
+
+        const line = `${new Date().toLocaleTimeString()}  add-to-cart: ${product.name}`;
+        setEventLog((log) => [line, ...log]);
+    }
+
     // A locked menu loses the keyboard focus, so give it back afterwards.
     const hasSwitched = useRef(false);
     useEffect(() => {
@@ -157,7 +173,7 @@ export default function App() {
                         <h2>The new drop, before everyone else.</h2>
                         <div id="early-access-grid" className="grid">
                             {products.filter((product) => product.earlyAccess).map((product) => (
-                                <ProductCard key={product.name} product={product} />
+                                <ProductCard key={product.name} product={product} addToCart={addToCart} />
                             ))}
                         </div>
                     </section>
@@ -168,7 +184,7 @@ export default function App() {
                     <h2>Best sellers</h2>
                     <div id="best-sellers-grid" className="grid">
                         {products.map((product) => (
-                            <ProductCard key={product.name} product={product} />
+                            <ProductCard key={product.name} product={product} addToCart={addToCart} />
                         ))}
                     </div>
                 </section>
@@ -192,6 +208,13 @@ export default function App() {
                                     <li key={changeLog.length - index}>{line}</li>
                                 ))}
                                 <li className="muted">Change a flag in LaunchDarkly, or switch shoppers, and the changes show up here.</li>
+                            </ul>
+                            <h3>Custom event log</h3>
+                            <ul id="event-log">
+                                {eventLog.map((line, index) => (
+                                    <li key={eventLog.length - index}>{line}</li>
+                                ))}
+                                <li className="muted">Add something to your cart, and the event sent to LaunchDarkly shows up here.</li>
                             </ul>
                         </div>
                     </div>
@@ -218,7 +241,7 @@ function Announcement() {
     return <div id="announcement" className="announcement" style={style}>{announcement.text}</div>;
 }
 
-function ProductCard({ product }) {
+function ProductCard({ product, addToCart }) {
     return (
         <article className="card">
             <img src={`/img/${product.image}`} alt={product.name} />
@@ -228,6 +251,7 @@ function ProductCard({ product }) {
             ) : (
                 <p><s>${product.price}</s> ${product.memberPrice} USD <span className="badge">Member price</span></p>
             )}
+            <button type="button" onClick={() => addToCart(product)}>Add to cart</button>
         </article>
     );
 }
@@ -235,10 +259,12 @@ function ProductCard({ product }) {
 // --- "What LaunchDarkly sees" panel -----------------------------------------
 
 function FlagTable() {
+    // useBoolVariation() gives only the value. useBoolVariationDetail() also
+    // gives the reason for the value, such as which rule matched.
     const rows = [
-        ['announcementOffer', useStringVariation('announcementOffer', 'free-shipping')],
-        ['earlyAccessDrop', useBoolVariation('earlyAccessDrop', false)],
-        ['memberPricing', useBoolVariation('memberPricing', false)],
+        ['announcementOffer', useStringVariationDetail('announcementOffer', 'free-shipping')],
+        ['earlyAccessDrop', useBoolVariationDetail('earlyAccessDrop', false)],
+        ['memberPricing', useBoolVariationDetail('memberPricing', false)],
     ];
     return (
         <table>
@@ -247,17 +273,38 @@ function FlagTable() {
                     <th>Flag key</th>
                     <th>Value</th>
                     <th>Evaluated in</th>
+                    <th>Reason</th>
                 </tr>
             </thead>
             <tbody id="flag-view">
-                {rows.map(([key, value]) => (
+                {rows.map(([key, detail]) => (
                     <tr key={key}>
                         <td>{key}</td>
-                        <td>{String(value)}</td>
+                        <td>{String(detail.value)}</td>
                         <td>Browser (React)</td>
+                        <td>{describeReason(detail.reason)}</td>
                     </tr>
                 ))}
             </tbody>
         </table>
     );
+}
+
+// A reason looks like { kind: 'RULE_MATCH', ruleIndex: 0, ruleId: '...' }.
+// The kinds you will see most are:
+//   OFF          the flag is off
+//   FALLTHROUGH  the flag is on, and no rule matched: the default rule
+//   RULE_MATCH   a targeting rule matched
+//   ERROR        the flag could not be evaluated, so you got the fallback
+function describeReason(reason) {
+    if (!reason) {
+        return '';
+    }
+    if (reason.kind === 'RULE_MATCH') {
+        return `RULE_MATCH (rule ${reason.ruleIndex + 1})`;
+    }
+    if (reason.kind === 'ERROR') {
+        return `ERROR (${reason.errorKind})`;
+    }
+    return reason.kind;
 }
